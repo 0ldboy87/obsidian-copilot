@@ -20,10 +20,22 @@ export interface ChatPromptInput {
   mcpServers: ReadonlyArray<AgentMcpServer>;
 }
 
+export interface AcpListedModel {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface AcpListedModels {
+  currentModelId: string;
+  models: ReadonlyArray<AcpListedModel>;
+}
+
 export interface AcpBackend {
   readonly id: BackendId;
   readonly displayName: string;
   buildSpawnDescriptor(ctx: { vaultBasePath: string }): Promise<AcpSpawnDescriptor>;
+  listModels?(): Promise<AcpListedModels>;
   readPlanUsage?(): Promise<PlanUsageReading>;
   planUsageAppliesTo?(wireModelId: string | null | undefined): boolean;
   readContextWindow?(wireModelId: string | null | undefined): Promise<number | null>;

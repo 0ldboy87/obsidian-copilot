@@ -14,6 +14,7 @@ const PROVIDER_TYPE_BY_AGENT: Record<AgentType, ProviderType> = {
   claude: "anthropic",
   codex: "openai-compatible",
   opencode: "openai-compatible",
+  githubCopilot: "openai-compatible",
 };
 
 export function wireAgentModelDiscovery(

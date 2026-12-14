@@ -138,6 +138,7 @@ export interface CopilotSettings {
       opencode?: OpencodeBackendSettings;
       claude?: ClaudeBackendSettings;
       codex?: CodexBackendSettings;
+      githubCopilot?: GithubCopilotBackendSettings;
     };
     // Keyed by device id because binary paths must not sync across devices:
     // https://github.com/logancyang/obsidian-copilot/issues/2539
@@ -193,6 +194,13 @@ export interface CodexBackendSettings {
   envOverrides?: Record<string, string>;
 }
 
+export interface GithubCopilotBackendSettings {
+  binaryPath?: string;
+  defaultModel?: ModelSelection | null;
+  defaultMode?: CopilotMode | null;
+  envOverrides?: Record<string, string>;
+}
+
 export interface OpencodeBackendSettings {
   binaryVersion?: string;
   binaryPath?: string;
@@ -219,6 +227,10 @@ export interface DeviceAgentProfile {
     envOverrides?: Record<string, string>;
   };
   claude?: {
+    envOverrides?: Record<string, string>;
+  };
+  githubCopilot?: {
+    binaryPath?: string;
     envOverrides?: Record<string, string>;
   };
 }
@@ -792,17 +804,22 @@ function sanitizeAgentMode(raw: unknown): CopilotSettings["agentMode"] {
   const existingOpencode = backendsRaw.opencode as Record<string, unknown> | undefined;
   const existingClaude = backendsRaw.claude as Record<string, unknown> | undefined;
   const existingCodex = backendsRaw.codex as Record<string, unknown> | undefined;
+  const existingGithubCopilot = backendsRaw.githubCopilot as Record<string, unknown> | undefined;
 
   const opencodeSlice = existingOpencode
     ? sanitizeOpencodeBackendSettings(existingOpencode)
     : undefined;
   const claudeSlice = existingClaude ? sanitizeClaudeBackendSettings(existingClaude) : undefined;
   const codexSlice = existingCodex ? sanitizeCodexBackendSettings(existingCodex) : undefined;
+  const githubCopilotSlice = existingGithubCopilot
+    ? sanitizeGithubCopilotBackendSettings(existingGithubCopilot)
+    : undefined;
 
   const backends: CopilotSettings["agentMode"]["backends"] = {};
   if (opencodeSlice) backends.opencode = opencodeSlice;
   if (claudeSlice) backends.claude = claudeSlice;
   if (codexSlice) backends.codex = codexSlice;
+  if (githubCopilotSlice) backends.githubCopilot = githubCopilotSlice;
 
   const deviceProfiles = sanitizeDeviceProfiles(r.deviceProfiles);
 
@@ -1102,6 +1119,17 @@ function sanitizeCodexBackendSettings(raw: unknown): CodexBackendSettings {
   };
 }
 
+function sanitizeGithubCopilotBackendSettings(raw: unknown): GithubCopilotBackendSettings {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  return {
+    binaryPath: nonEmptyString(r.binaryPath),
+    defaultModel: sanitizeDefaultModel(r.defaultModel),
+    defaultMode: sanitizeDefaultMode(r.defaultMode),
+    envOverrides: sanitizeEnvOverrides(r.envOverrides),
+  };
+}
+
 function sanitizeOpencodeBackendSettings(raw: unknown): OpencodeBackendSettings {
   if (!raw || typeof raw !== "object") return {};
   const r = raw as Record<string, unknown>;
@@ -1174,6 +1202,19 @@ function sanitizeDeviceAgentProfile(raw: unknown): DeviceAgentProfile | undefine
   if (claudeRaw) {
     const envOverrides = sanitizeEnvOverrides(claudeRaw.envOverrides);
     if (envOverrides) out.claude = { envOverrides };
+  }
+
+  const githubCopilotRaw =
+    r.githubCopilot && typeof r.githubCopilot === "object"
+      ? (r.githubCopilot as Record<string, unknown>)
+      : null;
+  if (githubCopilotRaw) {
+    const githubCopilot: NonNullable<DeviceAgentProfile["githubCopilot"]> = {};
+    const binaryPath = nonEmptyString(githubCopilotRaw.binaryPath);
+    if (binaryPath) githubCopilot.binaryPath = binaryPath;
+    const envOverrides = sanitizeEnvOverrides(githubCopilotRaw.envOverrides);
+    if (envOverrides) githubCopilot.envOverrides = envOverrides;
+    if (Object.keys(githubCopilot).length > 0) out.githubCopilot = githubCopilot;
   }
 
   return Object.keys(out).length > 0 ? out : undefined;

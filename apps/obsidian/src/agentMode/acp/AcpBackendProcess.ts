@@ -59,7 +59,7 @@ import { ENABLED_MODEL_WAIT_MS } from "@/agentMode/session/enabledModelSelection
 import { wrapStreamsForDebug } from "./debugTap";
 import { formToQuestionPrompt } from "./elicitation";
 import { deliverSessionUpdatesInWireOrder } from "./sessionUpdateWireOrder";
-import { AcpBackend } from "./types";
+import type { AcpBackend, AcpListedModels } from "./types";
 import {
   withoutExpiredWindows,
   type PlanUsage,
@@ -126,6 +126,30 @@ interface SystemPromptField {
 interface SessionWireState {
   modes: SessionModeState | null;
   configOptions: SessionConfigOption[] | null;
+  listedModels?: AcpListedModels | null;
+}
+
+export const LISTED_MODEL_CONFIG_ID = "copilot-listed-model";
+
+export function listedModelConfigOption(listed: AcpListedModels): SessionConfigOption {
+  return {
+    type: "select",
+    id: LISTED_MODEL_CONFIG_ID,
+    name: "Model",
+    category: "model",
+    currentValue: listed.currentModelId,
+    options: listed.models.map((model) => ({
+      value: model.id,
+      name: model.name,
+      ...(model.description ? { description: model.description } : {}),
+    })),
+  };
+}
+
+function hasModelConfigOption(configOptions: SessionConfigOption[] | null): boolean {
+  return (configOptions ?? []).some(
+    (option) => option.type === "select" && option.category === "model"
+  );
 }
 
 export class AcpBackendProcess implements BackendProcess {
@@ -154,6 +178,7 @@ export class AcpBackendProcess implements BackendProcess {
   private planUsageReadQueued = false;
   private readonly backendContextWindows = new Map<string, number>();
   private readonly configOptionWaiters = new Map<SessionId, () => void>();
+  private listedModels: Promise<AcpListedModels | null> | null = null;
 
   constructor(
     private readonly app: App,
@@ -366,7 +391,7 @@ export class AcpBackendProcess implements BackendProcess {
         throw await this.serviceStoppedOr(err);
       });
     this.hasServedSession = true;
-    this.recordWireState(wireResp.sessionId, {
+    await this.recordWireState(wireResp.sessionId, {
       modes: wireResp.modes ?? null,
       configOptions: wireResp.configOptions ?? null,
     });
@@ -538,6 +563,9 @@ export class AcpBackendProcess implements BackendProcess {
   }
 
   async setSessionModel(params: { sessionId: SessionId; modelId: string }): Promise<BackendState> {
+    if (this.sessionWireState.get(params.sessionId)?.listedModels) {
+      return this.setListedModel(params.sessionId, params.modelId);
+    }
     const option = this.sessionWireState
       .get(params.sessionId)
       ?.configOptions?.find((option) => option.type === "select" && option.category === "model");
@@ -578,6 +606,9 @@ export class AcpBackendProcess implements BackendProcess {
     configId: string;
     value: string;
   }): Promise<BackendState> {
+    if (params.configId === LISTED_MODEL_CONFIG_ID) {
+      return this.setListedModel(params.sessionId, params.value);
+    }
     const resp = await this.dispatchCapability("session/set_config_option", (c) =>
       c.agent.request("session/set_config_option", {
         sessionId: sessionIdToAcp(params.sessionId),
@@ -655,7 +686,7 @@ export class AcpBackendProcess implements BackendProcess {
       { mustBeAdvertised: true }
     );
     this.hasServedSession = true;
-    this.recordWireState(sessionIdToAcp(params.sessionId), {
+    await this.recordWireState(sessionIdToAcp(params.sessionId), {
       modes: wireResp.modes ?? null,
       configOptions: wireResp.configOptions ?? null,
     });
@@ -682,7 +713,7 @@ export class AcpBackendProcess implements BackendProcess {
       { mustBeAdvertised: true }
     ).finally(() => this.loadingSessions.delete(sessionId));
     this.hasServedSession = true;
-    this.recordWireState(sessionIdToAcp(sessionId), {
+    await this.recordWireState(sessionIdToAcp(sessionId), {
       modes: wireResp.modes ?? null,
       configOptions: wireResp.configOptions ?? null,
     });
@@ -818,8 +849,36 @@ export class AcpBackendProcess implements BackendProcess {
     return this.connection;
   }
 
-  private recordWireState(sessionId: AcpSessionId, wire: SessionWireState): void {
+  private async recordWireState(sessionId: AcpSessionId, wire: SessionWireState): Promise<void> {
     this.sessionWireState.set(sessionIdFromAcp(sessionId), wire);
+    if (!this.backend.listModels || hasModelConfigOption(wire.configOptions)) return;
+    wire.listedModels = await this.readListedModels();
+  }
+
+  private readListedModels(): Promise<AcpListedModels | null> {
+    if (!this.listedModels) {
+      this.listedModels = (this.backend.listModels?.() ?? Promise.resolve(null)).catch(
+        (err: unknown) => {
+          logWarn(`[AgentMode] ${this.backend.displayName} could not list its models`, err);
+          this.listedModels = null;
+          return null;
+        }
+      );
+    }
+    return this.listedModels;
+  }
+
+  private async setListedModel(sessionId: SessionId, modelId: string): Promise<BackendState> {
+    await this.requireConnection()
+      .agent.request("session/set_model", { sessionId: sessionIdToAcp(sessionId), modelId })
+      .catch(async (err: unknown) => {
+        throw await this.serviceStoppedOr(err);
+      });
+    const listed = this.sessionWireState.get(sessionId)?.listedModels;
+    if (listed) {
+      this.sessionWireState.get(sessionId)!.listedModels = { ...listed, currentModelId: modelId };
+    }
+    return this.computeState(sessionId);
   }
 
   private todoToolCallIdsFor(sessionId: SessionId): Set<string> {
@@ -843,7 +902,10 @@ export class AcpBackendProcess implements BackendProcess {
       modes: null,
       configOptions: null,
     };
-    return acpStateToBackendState(wire.modes, wire.configOptions, this.descriptor);
+    const configOptions = wire.listedModels
+      ? [...(wire.configOptions ?? []), listedModelConfigOption(wire.listedModels)]
+      : wire.configOptions;
+    return acpStateToBackendState(wire.modes, configOptions, this.descriptor);
   }
 
   private routeSessionUpdate(acpSessionId: AcpSessionId, update: SessionNotification): void {

@@ -5,7 +5,7 @@ import type {
   PromptContent,
   SessionEvent,
 } from "@/agentMode/session/types";
-import { AcpBackendProcess } from "./AcpBackendProcess";
+import { AcpBackendProcess, LISTED_MODEL_CONFIG_ID } from "./AcpBackendProcess";
 import { AcpProcessManager } from "./AcpProcessManager";
 import type { AcpBackend } from "./types";
 import type { VaultClient } from "./VaultClient";
@@ -30,6 +30,7 @@ const mockSetSessionConfigOption = jest.fn(async (params: { value: string }) => 
   configOptions: modelOptions(params.value),
 }));
 const mockLoadSession = jest.fn(async (..._args: unknown[]) => ({}));
+const mockSetSessionModel = jest.fn(async (..._args: unknown[]) => ({}));
 const mockListSessions = jest.fn(async (..._args: unknown[]) => ({ sessions: [] }));
 const mockInitializeRequest = jest.fn();
 
@@ -84,6 +85,7 @@ jest.mock("@agentclientprotocol/sdk", () => {
           "session/prompt": prompt,
           "session/set_config_option": (params) =>
             mockSetSessionConfigOption(params as { value: string }),
+          "session/set_model": mockSetSessionModel,
         };
         return {
           prompt,
@@ -284,6 +286,85 @@ describe("AcpBackendProcess", () => {
           }
         ).computeState("s1");
         expect(state.model?.current.baseModelId).toBe("model-a");
+      });
+
+      const LISTED = Object.freeze({
+        currentModelId: "auto",
+        models: [
+          { id: "auto", name: "Auto", description: "Picks a model for you." },
+          { id: "model-x", name: "Model X" },
+        ],
+      });
+
+      async function openListedSession(listModels: AcpBackend["listModels"]) {
+        mockSetSessionModel.mockClear();
+        const backend = new AcpBackendProcess(
+          buildApp(),
+          buildStubBackend({ listModels }),
+          "1.0.0",
+          modelDescriptor()
+        );
+        await backend.start();
+        const opened = await backend.newSession({ cwd: "/vault" });
+        return { backend, opened };
+      }
+
+      it("offers the backend's own model list when the agent advertises no model option", async () => {
+        const { opened } = await openListedSession(jest.fn().mockResolvedValue(LISTED));
+        expect(opened.state.model?.current.baseModelId).toBe("auto");
+        expect(opened.state.model?.availableModels.map((m) => m.baseModelId)).toEqual([
+          "auto",
+          "model-x",
+        ]);
+        expect(opened.state.model?.apply).toEqual({
+          kind: "setConfigOption",
+          configId: LISTED_MODEL_CONFIG_ID,
+        });
+      });
+
+      it("switches a listed model with session/set_model and reports it as current", async () => {
+        const { backend } = await openListedSession(jest.fn().mockResolvedValue(LISTED));
+        const state = await backend.setSessionConfigOption({
+          sessionId: "test-session",
+          configId: LISTED_MODEL_CONFIG_ID,
+          value: "model-x",
+        });
+        expect(mockSetSessionModel).toHaveBeenCalledWith({
+          sessionId: "test-session",
+          modelId: "model-x",
+        });
+        expect(mockSetSessionConfigOption).not.toHaveBeenCalled();
+        expect(state.model?.current.baseModelId).toBe("model-x");
+        const viaModel = await backend.setSessionModel({
+          sessionId: "test-session",
+          modelId: "auto",
+        });
+        expect(viaModel.model?.current.baseModelId).toBe("auto");
+      });
+
+      it("asks the backend for its list once per process, not once per session", async () => {
+        const listModels = jest.fn().mockResolvedValue(LISTED);
+        const { backend } = await openListedSession(listModels);
+        await backend.newSession({ cwd: "/vault" });
+        expect(listModels).toHaveBeenCalledTimes(1);
+      });
+
+      it("uses the agent's own model option and skips the backend's list when one is advertised", async () => {
+        mockNewSession.mockResolvedValue({
+          sessionId: "s1",
+          configOptions: modelOptions("model-a"),
+        } as { sessionId: string });
+        const listModels = jest.fn().mockResolvedValue(LISTED);
+        const { opened } = await openListedSession(listModels);
+        expect(listModels).not.toHaveBeenCalled();
+        expect(opened.state.model?.current.baseModelId).toBe("model-a");
+      });
+
+      it("opens the session without a model list when the backend cannot list its models", async () => {
+        const { opened } = await openListedSession(
+          jest.fn().mockRejectedValue(new Error("listing failed"))
+        );
+        expect(opened.state.model).toBeNull();
       });
 
       it("reports unsupported switching when the session advertises no model option https://github.com/Brevilabs/obsidian-copilot-private/issues/550", async () => {

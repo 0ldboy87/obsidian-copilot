@@ -33,6 +33,42 @@ describe("ModelEffortPicker", () => {
       expect(commitSelection).toHaveBeenCalledWith("other|agent", null);
     });
 
+    it("commits nothing when opened and dismissed while the current model is not in the list", async () => {
+      const commitSelection = jest.fn();
+      render(
+        <ModelEffortPicker
+          override={{
+            models: [...models, { name: "other", provider: "agent", enabled: true }],
+            value: "",
+            effortOptionsByModelKey: {},
+            commitSelection,
+          }}
+        />
+      );
+      fireEvent.click(screen.getAllByRole("button")[0]);
+      await screen.findByRole("option", { name: /other/ });
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(commitSelection).not.toHaveBeenCalled();
+    });
+
+    it("commits a model chosen from the list when the current model is not in it", async () => {
+      const commitSelection = jest.fn();
+      render(
+        <ModelEffortPicker
+          override={{
+            models: [...models, { name: "other", provider: "agent", enabled: true }],
+            value: "",
+            effortOptionsByModelKey: {},
+            commitSelection,
+          }}
+        />
+      );
+      fireEvent.click(screen.getAllByRole("button")[0]);
+      fireEvent.click(await screen.findByRole("option", { name: /other/ }));
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(commitSelection).toHaveBeenCalledWith("other|agent", null);
+    });
+
     it("opens its model list inside the given container, so a dialog keeps it above its own layer (https://github.com/Brevilabs/obsidian-copilot-private/issues/939)", async () => {
       const container = document.body.appendChild(document.createElement("div"));
       render(

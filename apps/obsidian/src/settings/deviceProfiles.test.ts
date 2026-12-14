@@ -218,6 +218,34 @@ describe("deviceProfiles", () => {
       expect(restored.agentMode.backends.codex?.defaultModel?.baseModelId).toBe("gpt-5");
     });
 
+    it("keeps the GitHub Copilot CLI path per device while its default mode syncs", () => {
+      const agentMode = makeAgentMode({
+        backends: {
+          githubCopilot: {
+            binaryPath: "/a/copilot",
+            envOverrides: { COPILOT_MODEL: "gpt-5" },
+            defaultMode: "plan",
+          },
+        },
+      });
+
+      const disk = dehydrateDeviceProfile(makeSettings(agentMode), DEVICE_A);
+
+      expect(disk.agentMode.backends.githubCopilot).toEqual({ defaultMode: "plan" });
+      expect(disk.agentMode.deviceProfiles?.[DEVICE_A]?.githubCopilot).toEqual({
+        binaryPath: "/a/copilot",
+        envOverrides: { COPILOT_MODEL: "gpt-5" },
+      });
+      expect(hydrateDeviceProfile(disk, DEVICE_A).agentMode.backends.githubCopilot).toEqual({
+        defaultMode: "plan",
+        binaryPath: "/a/copilot",
+        envOverrides: { COPILOT_MODEL: "gpt-5" },
+      });
+      expect(hydrateDeviceProfile(disk, DEVICE_B).agentMode.backends.githubCopilot).toEqual({
+        defaultMode: "plan",
+      });
+    });
+
     it("isolates devices: a path configured on A is invisible to B but survives B's save", () => {
       const aDisk = dehydrateDeviceProfile(
         makeSettings(makeAgentMode({ claudeCli: { path: "/a/claude" } })),

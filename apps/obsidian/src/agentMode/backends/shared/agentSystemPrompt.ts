@@ -75,6 +75,7 @@ const FILE_EDIT_TOOLS: Readonly<Record<BackendId, string>> = {
   claude: "Edit/Write",
   codex: "apply_patch",
   opencode: "edit/write/patch",
+  githubCopilot: "edit/create/apply_patch",
 };
 
 function buildFileEditPolicy(backendId: BackendId): string {
